@@ -24,14 +24,15 @@ class BusinessController extends Controller
         $data = $request->validate($this->rules());
         $data['active'] = true;
 
+        // Si no viene el permiso de ubicación, se usa "precisa".
+        $data['location_mode'] = $data['location_mode'] ?? 'precisa';
+
         $business = Business::create($data);
 
         /*
-         * NUEVO:
          * Al crear un negocio se genera automáticamente
          * su convenio/contrato.
          *
-         * IMPORTANTE:
          * Se pasan los DOS argumentos que necesita
          * ContractController::createForBusiness():
          *
@@ -54,11 +55,14 @@ class BusinessController extends Controller
     {
         $business = Business::findOrFail($id);
 
-        $business->update(
-            $request->validate(
-                $this->rules($business->id)
-            )
-        );
+        $data = $request->validate($this->rules($business->id));
+
+        // Si no viene el permiso de ubicación, se conserva el que ya tenía.
+        if (empty($data['location_mode'])) {
+            unset($data['location_mode']);
+        }
+
+        $business->update($data);
 
         // Si cambió el administrador asignado,
         // sus cupones pasan al nuevo.
@@ -117,6 +121,8 @@ class BusinessController extends Controller
             $query->get()->map(fn ($b) => [
                 'id' => (string) $b->id,
                 'name' => $b->name,
+                // Permiso de ubicación de cupones que dio el súper admin.
+                'locationMode' => $b->location_mode ?? 'precisa',
             ])->values()
         );
     }
@@ -149,6 +155,9 @@ class BusinessController extends Controller
             'address' => 'nullable|string|max:255',
 
             'phone' => 'nullable|string|max:20',
+
+            // 'precisa' | 'aleatoria' | 'ambas'
+            'location_mode' => 'nullable|in:precisa,aleatoria,ambas',
 
             'commission_product' => [
                 'required',
@@ -196,6 +205,8 @@ class BusinessController extends Controller
             'address' => $b->address,
 
             'phone' => $b->phone,
+
+            'locationMode' => $b->location_mode ?? 'precisa',
 
             'commissionProduct' => (float) $b->commission_product,
 

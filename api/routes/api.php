@@ -22,8 +22,16 @@ Route::get('/contracts/{id}/pdf', [ContractController::class, 'pdf'])
 // Requieren token (Authorization: Bearer <token>)
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
-    Route::get('/me', fn (Request $request) => $request->user());
-
+    //Route::get('/me', fn (Request $request) => $request->user());
+    Route::get('/me', function (Request $request) {
+    $u = $request->user();
+    return [
+        'id'         => $u->id,
+        'name'       => $u->name,
+        'email'      => $u->email,
+        'created_at' => optional($u->created_at)->format('d/m/Y'),
+    ];
+    });
     // Usuario final
     Route::get('/coupons', [CouponController::class, 'index']);
     Route::get('/coupons/mine', [CouponController::class, 'mine']);

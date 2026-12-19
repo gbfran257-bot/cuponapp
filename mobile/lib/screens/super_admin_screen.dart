@@ -8,6 +8,18 @@ import 'contract_screen.dart';
 /// Modelos locales para el panel de súper admin, poblados con
 /// datos reales del backend.
 /// ─────────────────────────────────────────────────────────────
+
+/// Permiso de ubicación de cupones que se le da al administrador
+/// de un negocio:
+///  - 'precisa'   : solo puede poner la ubicación exacta.
+///  - 'aleatoria' : solo puede poner una ubicación aleatoria (aproximada).
+///  - 'ambas'     : el administrador elige cuál usar en cada cupón.
+const Map<String, String> kLocationModeLabels = {
+  'precisa': 'Solo ubicación precisa',
+  'aleatoria': 'Solo ubicación aleatoria',
+  'ambas': 'Precisa o aleatoria (el admin elige)',
+};
+
 class Business {
   final String id;
   String name;
@@ -23,6 +35,8 @@ class Business {
   String contactEmail;
   String rfc;
   String description;
+  // 'precisa' | 'aleatoria' | 'ambas'
+  String locationMode;
 
   Business({
     required this.id,
@@ -39,6 +53,7 @@ class Business {
     this.contactEmail = '',
     this.rfc = '',
     this.description = '',
+    this.locationMode = 'precisa',
   });
 
   static double _d(dynamic v) => double.tryParse(v?.toString() ?? '') ?? 0;
@@ -58,6 +73,9 @@ class Business {
         contactEmail: json['contactEmail'] as String? ?? '',
         rfc: json['rfc'] as String? ?? '',
         description: json['description'] as String? ?? '',
+        locationMode: kLocationModeLabels.containsKey(json['locationMode'])
+            ? json['locationMode'] as String
+            : 'precisa',
       );
 }
 
@@ -1463,6 +1481,9 @@ class _BusinessFormDialogState extends State<_BusinessFormDialog> {
 
   String? _adminId;
 
+  // Permiso de ubicación de cupones para el administrador.
+  late String _locationMode = widget.business?.locationMode ?? 'precisa';
+
   @override
   void initState() {
     super.initState();
@@ -1592,6 +1613,36 @@ class _BusinessFormDialogState extends State<_BusinessFormDialog> {
                       v == null ? 'Selecciona un administrador' : null,
                 ),
 
+                _section('UBICACIÓN DE CUPONES'),
+                DropdownButtonFormField<String>(
+                  value: _locationMode,
+                  isExpanded: true,
+                  style: _black,
+                  iconEnabledColor: CazaColors.green,
+                  decoration: const InputDecoration(
+                    labelText: 'Permiso para el administrador',
+                    helperText:
+                        'Precisa: punto exacto. Aleatoria: punto aproximado '
+                        'cerca del lugar marcado.',
+                    helperMaxLines: 3,
+                  ),
+                  items: kLocationModeLabels.entries
+                      .map(
+                        (e) => DropdownMenuItem(
+                          value: e.key,
+                          child: Text(
+                            e.value,
+                            overflow: TextOverflow.ellipsis,
+                            style: _black,
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setState(() => _locationMode = v);
+                  },
+                ),
+
                 _section('COMISIONES (MXN POR CUPÓN)'),
                 TextFormField(
                   controller: _commProduct,
@@ -1682,6 +1733,7 @@ class _BusinessFormDialogState extends State<_BusinessFormDialog> {
               'admin_id': int.parse(_adminId!),
               'address': _address.text.trim(),
               'phone': _phone.text.trim(),
+              'location_mode': _locationMode,
               'commission_product': _num(_commProduct),
               'commission_percent': _num(_commPercent),
               'commission_money': _num(_commMoney),

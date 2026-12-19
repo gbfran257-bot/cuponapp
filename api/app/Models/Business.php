@@ -7,7 +7,8 @@ use Illuminate\Database\Eloquent\Model;
 class Business extends Model
 {
     protected $fillable = [
-        'name', 'active', 'admin_id', 'address', 'phone',
+        'name', 'admin_id', 'active', 'address', 'phone',
+        'location_mode',
         'commission_product', 'commission_percent', 'commission_money',
         'contact_name', 'contact_email', 'rfc', 'description',
     ];

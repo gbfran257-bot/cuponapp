@@ -41,6 +41,34 @@ const List<String> kProductPromos = [
 /// Opción para escribir una promoción distinta a las predefinidas.
 const String kOtherPromo = 'Otro (escribir)';
 
+/// Tipos de ubicación de un cupón.
+const Map<String, String> kLocationTypeLabels = {
+  'precisa': 'Precisa',
+  'aleatoria': 'Aleatoria',
+};
+
+/// Distancia mínima y máxima (en metros) a la que se desplaza una
+/// ubicación "aleatoria" respecto al punto marcado.
+const double kRandomMinMeters = 150;
+const double kRandomMaxMeters = 400;
+
+/// Desplaza un punto una distancia y dirección aleatorias
+/// (entre [kRandomMinMeters] y [kRandomMaxMeters]).
+LatLng _randomizeLocation(LatLng p) {
+  final rnd = Random();
+  final angle = rnd.nextDouble() * 2 * pi;
+  final dist =
+      kRandomMinMeters + rnd.nextDouble() * (kRandomMaxMeters - kRandomMinMeters);
+  const metersPerDegLat = 111320.0;
+  final dLat = (dist * cos(angle)) / metersPerDegLat;
+  final cosLat = cos(p.latitude * pi / 180);
+  final dLng = (dist * sin(angle)) /
+      (metersPerDegLat * (cosLat.abs() < 0.0001 ? 0.0001 : cosLat));
+  final lat = (p.latitude + dLat).clamp(-90.0, 90.0).toDouble();
+  final lng = (p.longitude + dLng).clamp(-180.0, 180.0).toDouble();
+  return LatLng(lat, lng);
+}
+
 /// Deja solo el número del descuento ("20%" -> "20", "\$50" -> "50").
 /// Para cupones por producto el texto se conserva tal cual.
 String _plainDiscount(String type, String discount) {
@@ -197,6 +225,8 @@ class _AdminScreenState extends State<AdminScreen>
   List<AdminCoupon> _coupons = [];
   // Nombres de los negocios asignados a este administrador.
   List<String> _myBusinesses = [];
+  // Permiso de ubicación por negocio: nombre -> 'precisa' | 'aleatoria' | 'ambas'.
+  Map<String, String> _businessLocationModes = {};
 
   @override
   void initState() {
@@ -219,6 +249,15 @@ class _AdminScreenState extends State<AdminScreen>
     try {
       final data = await apiService.getAdminCoupons();
       final businessesData = await apiService.getMyBusinesses();
+      final modes = <String, String>{};
+      for (final b in businessesData) {
+        final m = b as Map<String, dynamic>;
+        final mode = m['locationMode'] as String?;
+        modes[m['name'] as String] =
+            (mode == 'precisa' || mode == 'aleatoria' || mode == 'ambas')
+                ? mode!
+                : 'precisa';
+      }
       setState(() {
         _coupons = data
             .map((c) => AdminCoupon.fromJson(c as Map<String, dynamic>))
@@ -226,6 +265,7 @@ class _AdminScreenState extends State<AdminScreen>
         _myBusinesses = businessesData
             .map((b) => (b as Map<String, dynamic>)['name'] as String)
             .toList();
+        _businessLocationModes = modes;
         _loading = false;
       });
     } on ApiException catch (e) {
@@ -484,6 +524,7 @@ class _AdminScreenState extends State<AdminScreen>
         child: _CouponFormDialog(
           initial: initial,
           businesses: _myBusinesses,
+          businessLocationModes: _businessLocationModes,
         ),
       ),
     );
@@ -1138,7 +1179,13 @@ class _CouponFormDialog extends StatefulWidget {
   final AdminCoupon? initial;
   // Negocios asignados al administrador (nombres).
   final List<String> businesses;
-  const _CouponFormDialog({this.initial, required this.businesses});
+  // Permiso de ubicación por negocio: 'precisa' | 'aleatoria' | 'ambas'.
+  final Map<String, String> businessLocationModes;
+  const _CouponFormDialog({
+    this.initial,
+    required this.businesses,
+    this.businessLocationModes = const {},
+  });
 
   @override
   State<_CouponFormDialog> createState() => _CouponFormDialogState();
@@ -1174,10 +1221,17 @@ class _CouponFormDialogState extends State<_CouponFormDialog> {
   late String? _photoPath;
   late String? _existingPhotoUrl = widget.initial?.photoUrl;
 
+  // Tipo de ubicación elegido: 'precisa' | 'aleatoria'.
+  String _locationType = 'precisa';
+
   late LatLng? _location = (widget.initial?.latitude != null &&
           widget.initial?.longitude != null)
       ? LatLng(widget.initial!.latitude!, widget.initial!.longitude!)
       : null;
+
+  // Ubicación con la que se abrió el formulario (para no volver a
+  // desplazar una ubicación aleatoria que no se cambió).
+  late final LatLng? _initialLocation = _location;
 
   bool get _isEdit => widget.initial != null;
 
@@ -1185,6 +1239,26 @@ class _CouponFormDialogState extends State<_CouponFormDialog> {
   // hay que elegir otro de la lista.
   bool get _businessNoLongerAssigned =>
       _isEdit && !widget.businesses.contains(widget.initial!.business);
+
+  /// Modos de ubicación que el súper administrador le permite al admin
+  /// para el negocio elegido.
+  List<String> get _allowedLocationTypes {
+    final mode = widget.businessLocationModes[_business] ?? 'precisa';
+    switch (mode) {
+      case 'aleatoria':
+        return const ['aleatoria'];
+      case 'ambas':
+        return const ['precisa', 'aleatoria'];
+      default:
+        return const ['precisa'];
+    }
+  }
+
+  /// Tipo de ubicación efectivo (siempre dentro de los permitidos).
+  String get _effectiveLocationType {
+    final allowed = _allowedLocationTypes;
+    return allowed.contains(_locationType) ? _locationType : allowed.first;
+  }
 
   String get _discountLabel {
     switch (_couponType) {
@@ -1318,6 +1392,96 @@ class _CouponFormDialogState extends State<_CouponFormDialog> {
     super.dispose();
   }
 
+  /// Selector del tipo de ubicación (precisa / aleatoria) según el
+  /// permiso que dio el súper administrador al negocio.
+  Widget _buildLocationTypeSelector() {
+    final allowed = _allowedLocationTypes;
+    final current = _effectiveLocationType;
+
+    final String info;
+    if (allowed.length == 1) {
+      info = allowed.first == 'precisa'
+          ? 'Este negocio solo permite ubicación precisa.'
+          : 'Este negocio solo permite ubicación aleatoria: se guardará un '
+              'punto aproximado a ${kRandomMinMeters.round()}–'
+              '${kRandomMaxMeters.round()} m del lugar que marques.';
+    } else {
+      info = current == 'precisa'
+          ? 'Se guardará el punto exacto que marques.'
+          : 'Se guardará un punto aproximado a ${kRandomMinMeters.round()}–'
+              '${kRandomMaxMeters.round()} m del lugar que marques.';
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: CazaColors.fieldBg,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: CazaColors.greenLight.withOpacity(0.5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: const [
+              Icon(Icons.shuffle, size: 18, color: CazaColors.orange),
+              SizedBox(width: 6),
+              Text(
+                'Tipo de ubicación',
+                style: TextStyle(
+                  fontWeight: FontWeight.w800,
+                  color: CazaColors.greenDark,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (allowed.length > 1)
+            Wrap(
+              spacing: 8,
+              children: allowed
+                  .map(
+                    (t) => ChoiceChip(
+                      label: Text(
+                        kLocationTypeLabels[t] ?? t,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: current == t
+                              ? Colors.white
+                              : CazaColors.greenDark,
+                        ),
+                      ),
+                      selected: current == t,
+                      selectedColor: CazaColors.green,
+                      backgroundColor: Colors.white,
+                      checkmarkColor: Colors.white,
+                      onSelected: (_) => setState(() => _locationType = t),
+                    ),
+                  )
+                  .toList(),
+            )
+          else
+            Text(
+              kLocationTypeLabels[current] ?? current,
+              style: const TextStyle(
+                fontWeight: FontWeight.w800,
+                color: CazaColors.green,
+              ),
+            ),
+          const SizedBox(height: 6),
+          Text(
+            info,
+            style: TextStyle(
+              fontSize: 12.5,
+              color: CazaColors.greenDark.withOpacity(0.7),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
@@ -1380,6 +1544,8 @@ class _CouponFormDialogState extends State<_CouponFormDialog> {
                 initial: _location,
                 onChanged: (loc) => setState(() => _location = loc),
               ),
+              const SizedBox(height: 10),
+              _buildLocationTypeSelector(),
               const SizedBox(height: 14),
               TextFormField(
                 controller: _nameCtrl,
@@ -1624,6 +1790,19 @@ class _CouponFormDialogState extends State<_CouponFormDialog> {
               );
               return;
             }
+
+            // Si el permiso/elección es "aleatoria", se desplaza el punto
+            // marcado. Al editar sin cambiar la ubicación no se vuelve a
+            // desplazar (evita que se mueva en cada guardado).
+            var finalLocation = _location!;
+            final locationChanged = _initialLocation == null ||
+                _initialLocation!.latitude != _location!.latitude ||
+                _initialLocation!.longitude != _location!.longitude;
+            if (_effectiveLocationType == 'aleatoria' &&
+                (!_isEdit || locationChanged)) {
+              finalLocation = _randomizeLocation(_location!);
+            }
+
             Navigator.pop(
               context,
               _CouponFormResult(
@@ -1634,8 +1813,8 @@ class _CouponFormDialogState extends State<_CouponFormDialog> {
                 _expiresCtrl.text.trim(),
                 _category,
                 _photoPath,
-                _location!.latitude,
-                _location!.longitude,
+                finalLocation.latitude,
+                finalLocation.longitude,
                 _tokenCtrl.text.trim(),
                 _maxCaptures,
               ),
